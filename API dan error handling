@@ -1,0 +1,89 @@
+"""RESTful API (Flask) dengan JSON dan error handling."""
+from flask import Flask, jsonify, request
+from .service import PerpustakaanService
+
+
+def create_app():
+    app = Flask(__name__)
+    svc = PerpustakaanService()
+
+    def error(pesan, kode):
+        return jsonify({"status": "error", "pesan": pesan}), kode
+
+    def ambil_json():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise ValueError("Body harus berupa JSON object yang valid")
+        return data
+
+    @app.get("/")
+    def index():
+        return jsonify({"pesan": "Perpustakaan API berjalan", "docs": "/buku"})
+
+    @app.get("/buku")
+    def daftar_buku():
+        return jsonify(svc.semua(request.args.get("jenis")))
+
+    @app.get("/buku/<int:id_buku>")
+    def detail_buku(id_buku):
+        return jsonify(svc.cari(id_buku).to_dict())
+
+    @app.post("/buku")
+    def tambah_buku():
+        data = ambil_json()
+        judul = str(data.get("judul", "")).strip()
+        penulis = str(data.get("penulis", "")).strip()
+        stok = data.get("stok")
+        if not judul or not penulis:
+            raise ValueError("judul dan penulis tidak boleh kosong")
+        if not isinstance(stok, int) or isinstance(stok, bool) or stok < 0:
+            raise ValueError("stok harus berupa bilangan bulat >= 0")
+        buku = svc.tambah(judul, penulis, stok, data.get("jenis", "fisik"))
+        return jsonify(buku.to_dict()), 201
+
+    @app.delete("/buku/<int:id_buku>")
+    def hapus_buku(id_buku):
+        svc.hapus(id_buku)
+        return jsonify({"status": "ok", "pesan": "Buku dihapus"})
+
+    @app.post("/buku/<int:id_buku>/pinjam")
+    def pinjam(id_buku):
+        return jsonify(svc.pinjam(id_buku).to_dict())
+
+    @app.post("/buku/<int:id_buku>/kembali")
+    def kembali(id_buku):
+        data = request.get_json(silent=True) or {}
+        hari = data.get("hari_telat", 0)
+        if not isinstance(hari, int) or isinstance(hari, bool) or hari < 0:
+            raise ValueError("hari_telat harus bilangan bulat >= 0")
+        buku, denda = svc.kembalikan(id_buku, hari)
+        return jsonify({"buku": buku.to_dict(), "denda": denda})
+
+    @app.errorhandler(ValueError)
+    def h_400(e):
+        return error(str(e), 400)
+
+    @app.errorhandler(KeyError)
+    def h_404_key(e):
+        return error(e.args[0] if e.args else "Data tidak ditemukan", 404)
+
+    @app.errorhandler(404)
+    def h_404(e):
+        return error("Endpoint tidak ditemukan", 404)
+
+    @app.errorhandler(405)
+    def h_405(e):
+        return error("Method tidak diizinkan", 405)
+
+    @app.errorhandler(Exception)
+    def h_500(e):
+        app.logger.exception(e)
+        return error("Terjadi kesalahan pada server", 500)
+
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
